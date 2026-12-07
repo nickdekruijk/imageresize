@@ -9,7 +9,7 @@ class ResizeController extends Controller
 {
     private static function error($message = 'Undefined error')
     {
-        if (App::runningInConsole()) {
+        if (App::runningInConsole() && !App::runningUnitTests()) {
             dd($message);
         } elseif (config('app.debug')) {
             throw new \Exception($message);
@@ -180,9 +180,37 @@ class ResizeController extends Controller
         }
     }
 
+    /**
+     * Check that the requested image path stays inside the originals folder
+     * and can't be used to read or write files elsewhere.
+     */
+    private function isSafePath($image)
+    {
+        if (strpos($image, '\\') !== false || strpos($image, "\0") !== false) {
+            return false;
+        }
+
+        return !in_array('..', explode('/', $image), true);
+    }
+
+    /**
+     * Check that the resolved original file is located inside the originals folder.
+     */
+    private function isInsideOriginals($original)
+    {
+        $originals = realpath(rtrim(config('imageresize.originals'), '/'));
+        $real = realpath($original);
+
+        return $originals && $real && strpos($real, $originals . DIRECTORY_SEPARATOR) === 0;
+    }
+
     public function make($template, $image)
     {
         if (config('imageresize.templates.' . $template)) {
+
+            if (!$this->isSafePath($image)) {
+                $this->error('Invalid image path ' . $image);
+            }
 
             $target = rtrim(config('imageresize.route'), '/') . '/' . $template . '/' . $image;
             $template = config('imageresize.templates.' . $template);
@@ -193,6 +221,9 @@ class ResizeController extends Controller
             }
             if (is_dir($original)) {
                 $this->error($original . ' is a directory');
+            }
+            if (!$this->isInsideOriginals($original)) {
+                $this->error($original . ' is outside the originals folder');
             }
 
             $this->resize($template, $original, $target);
